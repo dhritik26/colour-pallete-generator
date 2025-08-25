@@ -1,0 +1,161 @@
+import cv2
+import numpy as np
+import matplotlib.pyplot as plt
+from sklearn.cluster import KMeans
+from colorsys import rgb_to_hsv, hsv_to_rgb
+import gradio as gr
+import random
+import datetime
+import os
+
+def log_message(message, log_file="design_recommender.log"):
+    timestamp = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    with open(log_file, "a") as f:
+        f.write(f"[{timestamp}] {message}\n")
+
+def load_image(img, resize_width=400):
+    log_message("Loading and resizing image")
+    img = cv2.cvtColor(img, cv2.COLOR_BGR2RGB)
+    h, w = img.shape[:2]
+    aspect_ratio = h / w
+    img = cv2.resize(img, (resize_width, int(resize_width * aspect_ratio)))
+    return img
+
+def extract_colors(img, num_colors=5):
+    log_message(f"Extracting {num_colors} dominant colors")
+    img_data = img.reshape((-1, 3))
+    kmeans = KMeans(n_clusters=num_colors, random_state=42, n_init=10)
+    kmeans.fit(img_data)
+    colors = kmeans.cluster_centers_.astype(int)
+    counts = np.bincount(kmeans.labels_)
+    sorted_idx = np.argsort(counts)[::-1]
+    return colors[sorted_idx]
+
+def complementary_palette(colors):
+    log_message("Generating complementary palette")
+    comp_colors = []
+    for r, g, b in colors:
+        h, s, v = rgb_to_hsv(r / 255, g / 255, b / 255)
+        h = (h + 0.5) % 1.0
+        rc, gc, bc = hsv_to_rgb(h, s, v)
+        comp_colors.append((int(rc * 255), int(gc * 255), int(bc * 255)))
+    return np.array(comp_colors)
+
+def analogous_palette(colors):
+    log_message("Generating analogous palette")
+    ana_colors = []
+    for r, g, b in colors:
+        h, s, v = rgb_to_hsv(r / 255, g / 255, b / 255)
+        shifts = [-0.08, 0.08]
+        for shift in shifts:
+            h_new = (h + shift) % 1.0
+            rc, gc, bc = hsv_to_rgb(h_new, s, v)
+            ana_colors.append((int(rc * 255), int(gc * 255), int(bc * 255)))
+    return np.array(ana_colors)
+
+def triadic_palette(colors):
+    log_message("Generating triadic palette")
+    tri_colors = []
+    for r, g, b in colors:
+        h, s, v = rgb_to_hsv(r / 255, g / 255, b / 255)
+        shifts = [1/3, 2/3]
+        for shift in shifts:
+            h_new = (h + shift) % 1.0
+            rc, gc, bc = hsv_to_rgb(h_new, s, v)
+            tri_colors.append((int(rc * 255), int(gc * 255), int(bc * 255)))
+    return np.array(tri_colors)
+
+def monochrome_palette(colors):
+    log_message("Generating monochrome palette")
+    mono_colors = []
+    for r, g, b in colors:
+        for factor in [0.5, 0.75, 1.25, 1.5]:
+            rc = max(0, min(255, int(r * factor)))
+            gc = max(0, min(255, int(g * factor)))
+            bc = max(0, min(255, int(b * factor)))
+            mono_colors.append((rc, gc, bc))
+    return np.array(mono_colors)
+
+def random_palette(num_colors=5):
+    log_message("Generating random palette")
+    return np.array([[random.randint(0, 255), random.randint(0, 255), random.randint(0, 255)] for _ in range(num_colors)])
+
+def rgb_to_hex(rgb):
+    return "#{:02x}{:02x}{:02x}".format(int(rgb[0]), int(rgb[1]), int(rgb[2]))
+
+def generate_palette_image(colors, labels=None, height=100, width=500):
+    palette = np.zeros((height, width, 3), dtype=np.uint8)
+    step = width // len(colors)
+    for i, color in enumerate(colors):
+        palette[:, i * step:(i + 1) * step] = color
+    return palette
+
+def suggest_design_ideas(dominant_hex, comp_hex, ana_hex, tri_hex, mono_hex):
+    ideas = []
+    for d, c in zip(dominant_hex, comp_hex):
+        ideas.append(f"Use {d} as main color with {c} for accents")
+    for d, a in zip(dominant_hex, ana_hex):
+        ideas.append(f"Blend {d} with {a} for smooth transitions")
+    for d, t in zip(dominant_hex, tri_hex):
+        ideas.append(f"Combine {d} with {t} for vibrant look")
+    for d, m in zip(dominant_hex, mono_hex):
+        ideas.append(f"Use shades like {m} with {d} for elegant style")
+    return "\n".join(ideas[:10])
+
+def recommender_interface(img, num_colors=5):
+    img = load_image(img)
+    dom_colors = extract_colors(img, num_colors=num_colors)
+    comp_colors = complementary_palette(dom_colors)
+    ana_colors = analogous_palette(dom_colors)
+    tri_colors = triadic_palette(dom_colors)
+    mono_colors = monochrome_palette(dom_colors)
+    rand_colors = random_palette(num_colors)
+    dom_hex = [rgb_to_hex(c) for c in dom_colors]
+    comp_hex = [rgb_to_hex(c) for c in comp_colors]
+    ana_hex = [rgb_to_hex(c) for c in ana_colors]
+    tri_hex = [rgb_to_hex(c) for c in tri_colors]
+    mono_hex = [rgb_to_hex(c) for c in mono_colors]
+    rand_hex = [rgb_to_hex(c) for c in rand_colors]
+    dom_palette = generate_palette_image(dom_colors)
+    comp_palette = generate_palette_image(comp_colors)
+    ana_palette = generate_palette_image(ana_colors)
+    tri_palette = generate_palette_image(tri_colors)
+    mono_palette = generate_palette_image(mono_colors)
+    rand_palette = generate_palette_image(rand_colors)
+    ideas = suggest_design_ideas(dom_hex, comp_hex, ana_hex, tri_hex, mono_hex)
+    return img, dom_palette, comp_palette, ana_palette, tri_palette, mono_palette, rand_palette, dom_hex, comp_hex, ana_hex, tri_hex, mono_hex, rand_hex, ideas
+
+with gr.Blocks() as demo:
+    gr.Markdown("# 🏡 AI Interior Design Color Palette Recommender 🎨")
+    gr.Markdown("Upload a photo of your room. The AI extracts dominant colors and generates multiple palette suggestions.")
+    with gr.Row():
+        with gr.Column():
+            img_in = gr.Image(type="numpy", label="Upload Room Photo")
+            num_colors = gr.Slider(3, 8, step=1, value=5, label="Number of Palette Colors")
+            btn = gr.Button("Generate Palette")
+        with gr.Column():
+            out_img = gr.Image(label="Room Photo (Resized)")
+            out_dom = gr.Image(label="Dominant Colors")
+            out_comp = gr.Image(label="Complementary Palette")
+            out_ana = gr.Image(label="Analogous Palette")
+            out_tri = gr.Image(label="Triadic Palette")
+            out_mono = gr.Image(label="Monochrome Palette")
+            out_rand = gr.Image(label="Random Palette")
+            out_dom_hex = gr.JSON(label="Dominant HEX Codes")
+            out_comp_hex = gr.JSON(label="Complementary HEX Codes")
+            out_ana_hex = gr.JSON(label="Analogous HEX Codes")
+            out_tri_hex = gr.JSON(label="Triadic HEX Codes")
+            out_mono_hex = gr.JSON(label="Monochrome HEX Codes")
+            out_rand_hex = gr.JSON(label="Random HEX Codes")
+            out_ideas = gr.Markdown(label="Design Suggestions")
+    btn.click(
+        recommender_interface,
+        inputs=[img_in, num_colors],
+        outputs=[
+            out_img, out_dom, out_comp, out_ana, out_tri, out_mono, out_rand,
+            out_dom_hex, out_comp_hex, out_ana_hex, out_tri_hex, out_mono_hex, out_rand_hex,
+            out_ideas
+        ],
+    )
+
+demo.launch()
